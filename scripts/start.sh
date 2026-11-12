@@ -9,4 +9,5 @@ if [ -d "${LOCAL_LIB}" ]; then
 fi
 
 export DISPLAY="${DISPLAY:-:0}"
-exec "${PROJECT_DIR}/.venv/bin/ai-assistant" "$@"
+bash "${PROJECT_DIR}/scripts/ensure-venv.sh"
+exec "${PROJECT_DIR}/.venv/bin/python" -m ai_assistant.main "$@"

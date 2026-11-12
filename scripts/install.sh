@@ -8,11 +8,6 @@ AUTOSTART_DIR="${HOME}/.config/autostart"
 echo "==> AI Assistant Installation"
 echo "Projekt: ${PROJECT_DIR}"
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "python3 nicht gefunden. Bitte installieren: sudo apt install python3 python3-venv"
-  exit 1
-fi
-
 echo "==> System-Abhängigkeiten prüfen..."
 MISSING=()
 for pkg in python3-venv libsecret-1-0; do
@@ -26,22 +21,20 @@ if [ "${#MISSING[@]}" -gt 0 ]; then
   echo "Installiere mit: sudo apt install ${MISSING[*]}"
 fi
 
-echo "==> Virtuelle Umgebung erstellen..."
-if [ ! -d "${VENV_DIR}" ]; then
-  python3 -m venv "${VENV_DIR}"
-fi
-
-# shellcheck disable=SC1091
-source "${VENV_DIR}/bin/activate"
+echo "==> Virtuelle Umgebung auf die neueste Python-Version setzen..."
+chmod +x "${PROJECT_DIR}/scripts/ensure-venv.sh" \
+  "${PROJECT_DIR}/scripts/ai-assistant-autostart.sh" \
+  "${PROJECT_DIR}/scripts/start.sh"
+bash "${PROJECT_DIR}/scripts/ensure-venv.sh"
 
 echo "==> Python-Abhängigkeiten installieren..."
-pip install --upgrade pip
-pip install -e "${PROJECT_DIR}"
+"${VENV_DIR}/bin/python" -m pip install --upgrade pip
+"${VENV_DIR}/bin/python" -m pip install -e "${PROJECT_DIR}"
 
 echo "==> Autostart einrichten..."
 mkdir -p "${AUTOSTART_DIR}"
 DESKTOP_FILE="${AUTOSTART_DIR}/ai-assistant.desktop"
-sed "s|Exec=.*|Exec=${VENV_DIR}/bin/ai-assistant|" \
+sed "s|Exec=.*|Exec=/bin/bash \"${PROJECT_DIR}/scripts/ai-assistant-autostart.sh\"|" \
   "${PROJECT_DIR}/data/ai-assistant.desktop" > "${DESKTOP_FILE}"
 
 echo "==> Fertig!"

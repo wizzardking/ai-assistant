@@ -40,11 +40,11 @@ chmod +x scripts/install.sh
 ./scripts/install.sh
 ```
 
-oder manuell:
+oder manuell. Dabei wird die neueste installierte Python-Version ab der in
+`requires-python` genannten Untergrenze verwendet:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -e .
+bash scripts/ensure-venv.sh
 ```
 
 ### Autostart (Linux)
@@ -66,7 +66,10 @@ EOF
 ```
 
 Der Wrapper zieht auf `master` automatisch neue Commits (`git pull --ff-only`) und
-startet die App. Auf Feature-Branches wird kein Pull versucht.
+startet die App. Auf Feature-Branches wird kein Pull versucht. Außerdem stellt
+`scripts/ensure-venv.sh` das venv auf die neueste installierte Python-Version
+(mindestens die Version aus `requires-python`). Fehlt der alte Interpreter oder
+ist eine neuere Version installiert, wird `.venv` neu erzeugt.
 
 ---
 
@@ -85,8 +88,7 @@ startet die App. Auf Feature-Branches wird kein Pull versucht.
 ```powershell
 git clone <repo-url> C:\Code\ai-assistant
 cd C:\Code\ai-assistant
-py -m venv .venv
-.\.venv\Scripts\pip install -e .
+.\scripts\ensure-venv.ps1
 ```
 
 ### Erster Start (manuell, mit Konsole für Logs)
@@ -118,9 +120,11 @@ Wrapper-Skript ausführt:
 Der Wrapper (`scripts\ai-assistant-autostart.ps1`) verhält sich identisch zum
 Linux-Wrapper:
 
-- Doppelstart wird verhindert
+- Doppelstart wird verhindert, solange das venv zur neuesten Python-Version passt
 - Auf den Branches `master`/`main` wird automatisch `git pull --ff-only` versucht
 - Auf jedem anderen Branch bleibt der lokale Stand unangetastet
+- `scripts\ensure-venv.ps1` baut `.venv` neu, wenn der Basisinterpreter fehlt oder
+  eine neuere Python-Version als die des venv installiert ist
 - Logs landen in `%LOCALAPPDATA%\ai-assistant\app.log`
 
 ---

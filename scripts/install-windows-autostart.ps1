@@ -14,9 +14,16 @@
 #>
 
 param(
-    [string]$RepoPath = "C:\Code\ai-assistant",
-    [string]$VenvPython = "C:\Code\ai-assistant\.venv\Scripts\pythonw.exe"
+    [string]$RepoPath = "",
+    [string]$VenvPython = ""
 )
+
+if (-not $RepoPath) {
+    $RepoPath = Split-Path -Parent $PSScriptRoot
+}
+if (-not $VenvPython) {
+    $VenvPython = Join-Path $RepoPath '.venv\Scripts\pythonw.exe'
+}
 
 $startupDir = [Environment]::GetFolderPath('Startup')
 $shortcutPath = Join-Path $startupDir 'AI Assistant.lnk'
