@@ -29,10 +29,15 @@ if sys.platform.startswith("win"):
 else:
     DEFAULT_HOTKEY = "mouse:button11"
     DEFAULT_HOTKEYS = ["mouse:button11", "<ctrl>+<shift>+<cmd>+<space>"]
-AVAILABLE_MODELS = ["gpt-5.5", "gpt-5.4-nano", "gpt-5.6-sol"]
-AVAILABLE_IMAGE_MODELS = ["gpt-image-2", "gpt-image-1"]
-DEFAULT_MODEL = "gpt-5.5"
-DEFAULT_IMAGE_MODEL = "gpt-image-2"
+AVAILABLE_MODELS = ["gpt-6.2-sol", "gpt-5.6-sol", "gpt-5.5", "gpt-5.4-nano"]
+AVAILABLE_IMAGE_MODELS = [
+    "gpt-image-2.6-sunburst",
+    "gpt-image-2.6-flare",
+    "gpt-image-2",
+    "gpt-image-1",
+]
+DEFAULT_MODEL = "gpt-6.2-sol"
+DEFAULT_IMAGE_MODEL = "gpt-image-2.6-sunburst"
 DEFAULT_PROVIDER = "openai"
 
 # Shown in the settings dropdowns. The stored/API model id stays in AVAILABLE_MODELS.
@@ -50,6 +55,7 @@ MODEL_REASONING_EFFORT: dict[str, str] = {
 # conversation grows beyond this, the chat UI asks the user to start a new
 # chat instead of silently truncating.
 MODEL_TOKEN_LIMITS: dict[str, int] = {
+    "gpt-6.2-sol": 922_000,
     "gpt-5.5": 128_000,
     "gpt-5.4-nano": 128_000,
     "gpt-5.6-sol": 1_000_000,

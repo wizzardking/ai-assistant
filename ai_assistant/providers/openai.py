@@ -6,7 +6,7 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-from ai_assistant.config import reasoning_effort_for
+from ai_assistant.config import DEFAULT_IMAGE_MODEL, reasoning_effort_for
 from ai_assistant.secrets import get_openai_api_key
 
 
@@ -54,7 +54,7 @@ class OpenAIProvider:
     async def generate_image(
         self,
         prompt: str,
-        model: str = "gpt-image-2",
+        model: str = DEFAULT_IMAGE_MODEL,
         size: str = "1024x1024",
         quality: str = "auto",
     ) -> bytes:
