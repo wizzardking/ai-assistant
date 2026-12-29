@@ -7,6 +7,7 @@ Windows and macOS rely on the Qt clipboard.
 
 from __future__ import annotations
 
+import os
 import sys
 
 from .base import ClipboardBackend, NullClipboardBackend  # noqa: F401
@@ -33,3 +34,10 @@ def is_macos() -> bool:
 
 def is_linux() -> bool:
     return sys.platform.startswith("linux")
+
+
+def is_wayland() -> bool:
+    if not is_linux():
+        return False
+    session = os.environ.get("XDG_SESSION_TYPE", "").strip().lower()
+    return session == "wayland" or bool(os.environ.get("WAYLAND_DISPLAY"))

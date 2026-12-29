@@ -19,6 +19,7 @@ from ai_assistant.config import (
     load_config,
 )
 from ai_assistant.hotkey import HotkeyListener
+from ai_assistant.ipc import ToggleServer
 from ai_assistant.modules.base import DISPLAY_IMAGE, DISPLAY_WINDOW, MenuNode
 from ai_assistant.modules.registry import create_default_registry
 from ai_assistant.platform_support import is_windows
@@ -62,7 +63,14 @@ class AppController(QObject):
         self._radial_menu.module_interactive.connect(self._on_module_interactive)
         self.hotkey_triggered.connect(self._open_menu)
 
+        self._toggle_server = ToggleServer(self._on_hotkey)
+        self._toggle_server.start()
         self._register_hotkey()
+
+    def shutdown(self) -> None:
+        if self._hotkey is not None:
+            self._hotkey.stop()
+        self._toggle_server.stop()
 
     def _register_hotkey(self) -> None:
         if self._hotkey is not None:
@@ -78,7 +86,7 @@ class AppController(QObject):
 
     def _open_menu(self) -> None:
         if self._radial_menu.isVisible():
-            logger.debug("Menu already open, ignoring hotkey")
+            self._radial_menu.close_menu()
             return
 
         cursor = QCursor.pos()

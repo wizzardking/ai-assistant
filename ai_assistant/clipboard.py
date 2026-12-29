@@ -6,7 +6,7 @@ import uuid
 
 from pynput.keyboard import Controller, Key
 
-from ai_assistant.platform_support import get_clipboard_backend
+from ai_assistant.platform_support import get_clipboard_backend, is_wayland
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,22 @@ class ClipboardManager:
         self._simulate_copy()
 
     def capture_selection(self) -> tuple[str, str | None]:
-        """Simulate Ctrl+C and wait for the clipboard to change."""
+        """Capture the currently selected text.
+
+        On Wayland, synthetic X11 Ctrl+C is blocked by native Wayland windows,
+        so we first read the primary selection (which Linux populates
+        automatically on highlight) before falling back to Ctrl+C.
+        """
+        if is_wayland():
+            read_primary = getattr(self._backend, "read_primary", None)
+            if callable(read_primary):
+                try:
+                    primary = (read_primary() or "").strip()
+                    if primary:
+                        return primary, None
+                except Exception:
+                    logger.exception("Reading primary selection failed")
+
         previous = self.read_text()
         sentinel = f"__ai_assistant_sentinel__{uuid.uuid4().hex}__"
         self.write_text(sentinel)
