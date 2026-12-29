@@ -6,6 +6,12 @@ from collections.abc import Callable, Iterable
 
 from pynput import keyboard, mouse
 
+from ai_assistant.platform_support import is_wayland
+from ai_assistant.platform_support.wayland import (
+    CinnamonWaylandMouseListener,
+    CompositorPointerSample,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -103,7 +109,9 @@ def format_hotkey(value: str) -> str:
     if not v:
         return ""
     if v.lower().startswith("mouse:"):
-        name = v.split(":", 1)[1]
+        name = v.split(":", 1)[1].strip()
+        if name.isdigit():
+            return f"Maus: Maustaste {name}"
         nice = name.replace("button", "Maustaste ").replace("_", " ").strip()
         return f"Maus: {nice}"
     if v.lower().startswith("combo:"):
@@ -183,12 +191,60 @@ def _mouse_buttons_by_name() -> dict[str, mouse.Button]:
 
 MOUSE_BUTTON_ALIASES: dict[str, mouse.Button] = _mouse_buttons_by_name()
 
+_NAMED_MOUSE_BUTTON_NUMBERS: dict[str, int] = {
+    "left": 1,
+    "middle": 2,
+    "right": 3,
+    "back": 8,
+    "x1": 8,
+    "button8": 8,
+    "forward": 9,
+    "x2": 9,
+    "button9": 9,
+}
+
+
+def parse_mouse_button_number(value: str) -> int | None:
+    """Return the 1-based X11/Clutter mouse button number for ``mouse:<name>``."""
+    if not value or not value.strip().lower().startswith("mouse:"):
+        return None
+    name = value.split(":", 1)[1].strip().lower()
+    if not name:
+        return None
+    if name in _NAMED_MOUSE_BUTTON_NUMBERS:
+        return _NAMED_MOUSE_BUTTON_NUMBERS[name]
+    if name.startswith("button") and name[6:].isdigit():
+        num = int(name[6:])
+        return num if num >= 1 else None
+    if name.isdigit():
+        num = int(name)
+        return num if num >= 1 else None
+    btn = MOUSE_BUTTON_ALIASES.get(name)
+    val = getattr(btn, "value", None) if btn is not None else None
+    if isinstance(val, int) and val >= 1:
+        return val
+    return None
+
+
+def mouse_button_hotkey_for_number(button_num: int) -> str | None:
+    """Convert a 1-based mouse button number into a canonical ``mouse:...`` string.
+
+    Left (1), right (3), and scroll wheel pseudo-buttons (4..7) are rejected.
+    """
+    if button_num < 1 or button_num in (1, 3) or 4 <= button_num <= 7:
+        return None
+    if button_num == 2:
+        return "mouse:middle"
+    return f"mouse:button{button_num}"
+
 
 def parse_mouse_button(value: str) -> mouse.Button | None:
     """Return the pynput mouse button for a hotkey-string like `mouse:back`."""
     if not value.lower().startswith("mouse:"):
         return None
     name = value.split(":", 1)[1].strip().lower()
+    if name.isdigit():
+        name = f"button{name}"
     return MOUSE_BUTTON_ALIASES.get(name)
 
 
@@ -202,13 +258,21 @@ class HotkeyListener:
     - everything else  – passed to :class:`pynput.keyboard.GlobalHotKeys`
     """
 
-    def __init__(self, hotkeys: Iterable[str], callback: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        hotkeys: Iterable[str],
+        callback: Callable[[], None],
+        sample_callback: Callable[[CompositorPointerSample], None] | None = None,
+    ) -> None:
         self._hotkeys: list[str] = [h for h in hotkeys if h]
         self._callback = callback
+        self._sample_callback = sample_callback
         self._keyboard_listener: keyboard.GlobalHotKeys | None = None
         self._mouse_listener: mouse.Listener | None = None
+        self._wayland_mouse_listener: CinnamonWaylandMouseListener | None = None
         self._combo_listener: keyboard.Listener | None = None
         self._mouse_buttons: set[mouse.Button] = set()
+        self._mouse_button_numbers: set[int] = set()
         self._combos: list[frozenset[int]] = []
         self._pressed_vks: set[int] = set()
         self._combos_already_fired: set[frozenset[int]] = set()
@@ -218,12 +282,19 @@ class HotkeyListener:
 
         keyboard_map: dict[str, Callable[[], None]] = {}
         mouse_buttons: set[mouse.Button] = set()
+        mouse_button_numbers: set[int] = set()
         combos: list[frozenset[int]] = []
 
         for trigger in self._hotkeys:
-            mouse_btn = parse_mouse_button(trigger)
-            if mouse_btn is not None:
-                mouse_buttons.add(mouse_btn)
+            if trigger.strip().lower().startswith("mouse:"):
+                mouse_num = parse_mouse_button_number(trigger)
+                mouse_btn = parse_mouse_button(trigger)
+                if mouse_num is not None:
+                    mouse_button_numbers.add(mouse_num)
+                if mouse_btn is not None:
+                    mouse_buttons.add(mouse_btn)
+                if mouse_num is None and mouse_btn is None:
+                    logger.warning("Unknown mouse trigger %r", trigger)
                 continue
             combo = parse_combo(trigger)
             if combo is not None:
@@ -232,18 +303,48 @@ class HotkeyListener:
             keyboard_map[trigger] = self._on_keyboard_hotkey
 
         if keyboard_map:
-            self._keyboard_listener = keyboard.GlobalHotKeys(keyboard_map)
-            self._keyboard_listener.start()
-            logger.info("Keyboard hotkeys registered: %s", list(keyboard_map))
+            try:
+                self._keyboard_listener = keyboard.GlobalHotKeys(keyboard_map)
+                self._keyboard_listener.start()
+                logger.info("Keyboard hotkeys registered: %s", list(keyboard_map))
+            except Exception:
+                logger.exception("Failed to register keyboard hotkeys: %s", list(keyboard_map))
+                self._keyboard_listener = None
 
-        if mouse_buttons:
+        if mouse_buttons or mouse_button_numbers:
             self._mouse_buttons = mouse_buttons
-            self._mouse_listener = mouse.Listener(on_click=self._on_mouse_click)
-            self._mouse_listener.start()
-            logger.info(
-                "Mouse hotkeys registered: %s",
-                [b.name for b in mouse_buttons],
-            )
+            self._mouse_button_numbers = mouse_button_numbers
+            wayland_started = False
+            if is_wayland() and mouse_button_numbers:
+                wayland_listener = CinnamonWaylandMouseListener(
+                    mouse_button_numbers,
+                    self._on_wayland_mouse_click,
+                )
+                if wayland_listener.start():
+                    self._wayland_mouse_listener = wayland_listener
+                    wayland_started = True
+                    logger.info(
+                        "Wayland mouse hotkeys registered via Cinnamon: %s",
+                        [
+                            "middle" if n == 2 else f"button{n}"
+                            for n in sorted(mouse_button_numbers)
+                        ],
+                    )
+                else:
+                    logger.warning(
+                        "Cinnamon Wayland mouse hook unavailable; falling back to X11 listener"
+                    )
+
+            if not wayland_started and (mouse_buttons or mouse_button_numbers):
+                self._mouse_listener = mouse.Listener(on_click=self._on_mouse_click)
+                self._mouse_listener.start()
+                logger.info(
+                    "Mouse hotkeys registered: %s",
+                    sorted(
+                        {b.name for b in mouse_buttons}
+                        | {f"button{n}" for n in mouse_button_numbers}
+                    ),
+                )
 
         if combos:
             self._combos = combos
@@ -260,12 +361,18 @@ class HotkeyListener:
             )
 
     def stop(self) -> None:
-        for listener_attr in ("_keyboard_listener", "_mouse_listener", "_combo_listener"):
+        for listener_attr in (
+            "_keyboard_listener",
+            "_mouse_listener",
+            "_wayland_mouse_listener",
+            "_combo_listener",
+        ):
             listener = getattr(self, listener_attr, None)
             if listener is not None:
                 listener.stop()
                 setattr(self, listener_attr, None)
         self._mouse_buttons = set()
+        self._mouse_button_numbers = set()
         self._combos = []
         self._pressed_vks = set()
         self._combos_already_fired = set()
@@ -281,8 +388,28 @@ class HotkeyListener:
         except Exception:
             logger.exception("Hotkey callback failed")
 
+    def _on_wayland_mouse_click(
+        self, button_num: int, sample: CompositorPointerSample
+    ) -> None:
+        if button_num not in self._mouse_button_numbers:
+            return
+        logger.debug("Wayland mouse hotkey triggered: button%d", button_num)
+        try:
+            if self._sample_callback is not None:
+                self._sample_callback(sample)
+            else:
+                self._callback()
+        except Exception:
+            logger.exception("Hotkey callback failed")
+
     def _on_mouse_click(self, x: int, y: int, button: mouse.Button, pressed: bool) -> None:
-        if not pressed or button not in self._mouse_buttons:
+        if not pressed:
+            return
+        btn_val = getattr(button, "value", None)
+        matched = button in self._mouse_buttons or (
+            isinstance(btn_val, int) and btn_val in self._mouse_button_numbers
+        )
+        if not matched:
             return
         logger.debug("Mouse hotkey triggered: %s", button)
         try:

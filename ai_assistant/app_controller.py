@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 
 from PyQt6.QtCore import Qt, QObject, pyqtSignal
-from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
 
 from ai_assistant.clipboard import ClipboardManager
@@ -22,7 +21,11 @@ from ai_assistant.hotkey import HotkeyListener
 from ai_assistant.ipc import ToggleServer
 from ai_assistant.modules.base import DISPLAY_IMAGE, DISPLAY_WINDOW, MenuNode
 from ai_assistant.modules.registry import create_default_registry
-from ai_assistant.platform_support import is_windows
+from ai_assistant.platform_support import get_cursor_position, is_windows
+from ai_assistant.platform_support.wayland import (
+    CompositorPointerSample,
+    map_compositor_point_to_qt,
+)
 from ai_assistant.ui.chat_window import ChatWindow
 from ai_assistant.ui.image_prompt_dialog import ImagePromptDialog
 from ai_assistant.ui.image_result_window import ImageResultWindow
@@ -37,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 class AppController(QObject):
     hotkey_triggered = pyqtSignal()
+    hotkey_triggered_sample = pyqtSignal(object)
 
     def __init__(self, app: QApplication) -> None:
         super().__init__()
@@ -62,6 +66,7 @@ class AppController(QObject):
         self._radial_menu.leaf_selected.connect(self._on_leaf_selected)
         self._radial_menu.module_interactive.connect(self._on_module_interactive)
         self.hotkey_triggered.connect(self._open_menu)
+        self.hotkey_triggered_sample.connect(self._open_menu_from_sample)
 
         self._toggle_server = ToggleServer(self._on_hotkey)
         self._toggle_server.start()
@@ -75,23 +80,38 @@ class AppController(QObject):
     def _register_hotkey(self) -> None:
         if self._hotkey is not None:
             self._hotkey.stop()
-        self._hotkey = HotkeyListener(self._config.active_hotkeys(), self._on_hotkey)
+        self._hotkey = HotkeyListener(
+            self._config.active_hotkeys(),
+            self._on_hotkey,
+            sample_callback=self._on_hotkey_sample,
+        )
         self._hotkey.start()
 
     def _on_hotkey(self) -> None:
         self.hotkey_triggered.emit()
 
+    def _on_hotkey_sample(self, sample: CompositorPointerSample) -> None:
+        self.hotkey_triggered_sample.emit(sample)
+
     def _settings_for(self, module_id: str, default_prompt: str) -> ModuleSettings:
         return self._config.get_module_settings(module_id, default_prompt)
 
     def _open_menu(self) -> None:
+        self._open_menu_at(None)
+
+    def _open_menu_from_sample(self, sample: CompositorPointerSample) -> None:
+        pos = map_compositor_point_to_qt(sample)
+        self._open_menu_at(pos)
+
+    def _open_menu_at(self, trigger_pos: tuple[int, int] | None) -> None:
         if self._radial_menu.isVisible():
             self._radial_menu.close_menu()
             return
 
-        cursor = QCursor.pos()
-        self._cursor_x = cursor.x()
-        self._cursor_y = cursor.y()
+        if trigger_pos is not None:
+            self._cursor_x, self._cursor_y = trigger_pos
+        else:
+            self._cursor_x, self._cursor_y = get_cursor_position()
 
         self._selected_text = ""
         self._capture_done = False
