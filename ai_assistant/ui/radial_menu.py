@@ -52,6 +52,7 @@ class RadialMenu(QWidget):
     LABEL_GAP = 8
     LABEL_PADDING_X = 10
     LABEL_PADDING_Y = 5
+    SCREEN_EDGE_MARGIN = 16
 
     def __init__(self) -> None:
         # NoDropShadowWindowHint verhindert, dass der Windows-DWM einen nativen
@@ -74,6 +75,10 @@ class RadialMenu(QWidget):
 
         self._center_x = 0
         self._center_y = 0
+        self._win_x = 0
+        self._win_y = 0
+        self._local_center_x = 0
+        self._local_center_y = 0
         # Rohe Cursor-Position beim Öffnen. _center_x/_center_y können davon
         # abweichen, wenn das Menü vom Bildschirmrand weggeklemmt werden muss.
         self._anchor_x = 0
@@ -110,6 +115,7 @@ class RadialMenu(QWidget):
         self._path = []
         self._refresh_layer()
         self.show()
+        self.move(self._win_x, self._win_y)
         self.raise_()
         self.activateWindow()
         self.setFocus(Qt.FocusReason.PopupFocusReason)
@@ -308,7 +314,9 @@ class RadialMenu(QWidget):
 
         size = self._layout.icon_size
         center_size = max(28, size - 12)
-        center_rect = self._icon_rect(self._center_x, self._center_y, center_size)
+        center_rect = self._local_icon_rect(
+            self._local_center_x, self._local_center_y, center_size
+        )
         is_top = len(self._stack) == 1
         self._hit_targets.append(
             IconHitTarget(
@@ -322,12 +330,12 @@ class RadialMenu(QWidget):
 
         positions = circle_positions(
             len(nodes),
-            self._center_x,
-            self._center_y,
+            self._local_center_x,
+            self._local_center_y,
             self._layout.radius,
         )
         for node, (px, py) in zip(nodes, positions):
-            rect = self._icon_rect(px, py, size)
+            rect = self._local_icon_rect(px, py, size)
             self._hit_targets.append(
                 IconHitTarget(
                     kind="node",
@@ -338,10 +346,82 @@ class RadialMenu(QWidget):
                 )
             )
 
-    def _icon_rect(self, center_x: float, center_y: float, size: int) -> tuple[int, int, int, int]:
-        top_left_x = int(center_x - size / 2) - self.x()
-        top_left_y = int(center_y - size / 2) - self.y()
+    @staticmethod
+    def _local_icon_rect(
+        local_cx: float, local_cy: float, size: int
+    ) -> tuple[int, int, int, int]:
+        top_left_x = int(round(local_cx - size / 2))
+        top_left_y = int(round(local_cy - size / 2))
         return top_left_x, top_left_y, size, size
+
+    @staticmethod
+    def _screen_for_point(point: QPoint):
+        screen = QGuiApplication.screenAt(point)
+        if screen is not None:
+            return screen
+        screens = QGuiApplication.screens()
+        if screens:
+            px, py = point.x(), point.y()
+
+            def _dist_sq(scr) -> int:
+                g = scr.geometry()
+                cx = max(g.x(), min(px, g.x() + max(0, g.width() - 1)))
+                cy = max(g.y(), min(py, g.y() + max(0, g.height() - 1)))
+                return (px - cx) ** 2 + (py - cy) ** 2
+
+            return min(screens, key=_dist_sq)
+        return QGuiApplication.primaryScreen()
+
+    @classmethod
+    def compute_placement(
+        cls,
+        anchor_x: int,
+        anchor_y: int,
+        width: int,
+        height: int,
+        wheel_extent: int,
+        area: QRect | None,
+    ) -> tuple[int, int, int, int]:
+        """Compute ``(center_x, center_y, win_x, win_y)`` in global coordinates.
+
+        Keeps the radial wheel centered directly on ``(anchor_x, anchor_y)``
+        whenever the visible icon ring fits within ``area`` with at least
+        :attr:`SCREEN_EDGE_MARGIN` pixels to spare, instead of pushing the wheel
+        away by the extra hover-label canvas padding. Near screen/panel edges,
+        clamps the wheel center cleanly so the full wheel stays visible.
+        """
+        if area is None:
+            cx, cy = anchor_x, anchor_y
+            return cx, cy, cx - width // 2, cy - height // 2
+
+        clearance = wheel_extent + cls.SCREEN_EDGE_MARGIN
+        min_cx = area.x() + clearance
+        max_cx = area.x() + area.width() - clearance
+        if min_cx <= max_cx:
+            cx = max(min_cx, min(anchor_x, max_cx))
+        else:
+            cx = area.x() + area.width() // 2
+
+        min_cy = area.y() + clearance
+        max_cy = area.y() + area.height() - clearance
+        if min_cy <= max_cy:
+            cy = max(min_cy, min(anchor_y, max_cy))
+        else:
+            cy = area.y() + area.height() // 2
+
+        desired_x = cx - width // 2
+        desired_y = cy - height // 2
+        max_win_x = area.x() + area.width() - width
+        max_win_y = area.y() + area.height() - height
+        win_x = max(area.x(), min(desired_x, max_win_x)) if area.width() >= width else desired_x
+        win_y = max(area.y(), min(desired_y, max_win_y)) if area.height() >= height else desired_y
+
+        win_x = min(win_x, cx - wheel_extent)
+        win_x = max(win_x, cx + wheel_extent - width)
+        win_y = min(win_y, cy - wheel_extent)
+        win_y = max(win_y, cy + wheel_extent - height)
+
+        return cx, cy, win_x, win_y
 
     def _resize_and_move(self) -> None:
         # Extra Platz unter/über jedem Icon für das Hover-Label
@@ -349,38 +429,31 @@ class RadialMenu(QWidget):
         padding = self._layout.radius + self._layout.icon_size + label_reserve
         width = padding * 2 + 40
         height = padding * 2 + 40
-        self.setFixedSize(width, height)
+        wheel_extent = self._layout.radius + (self._layout.icon_size + 1) // 2
 
-        # Das Menü so positionieren, dass es vollständig auf dem Bildschirm
-        # bleibt, der den Cursor enthält – auch wenn der Hotkey nah am
-        # Monitorrand ausgelöst wird. Wir verschieben dazu das Zentrum (und
-        # damit Icons, Labels und den Mittel-Button gemeinsam). Plattform-
-        # übergreifend über Qt, daher identisch für Windows und Linux.
-        cx, cy = self._clamped_center(width, height)
+        anchor = QPoint(self._anchor_x, self._anchor_y)
+        screen = self._screen_for_point(anchor)
+        area = screen.availableGeometry() if screen is not None else None
+
+        cx, cy, win_x, win_y = self.compute_placement(
+            self._anchor_x,
+            self._anchor_y,
+            width,
+            height,
+            wheel_extent,
+            area,
+        )
         self._center_x = cx
         self._center_y = cy
-        self.move(cx - width // 2, cy - height // 2)
+        self._win_x = win_x
+        self._win_y = win_y
+        self._local_center_x = cx - win_x
+        self._local_center_y = cy - win_y
 
-    def _clamped_center(self, width: int, height: int) -> tuple[int, int]:
-        """Center the menu on the cursor but keep the whole window on-screen."""
-        anchor = QPoint(self._anchor_x, self._anchor_y)
-        screen = QGuiApplication.screenAt(anchor) or QGuiApplication.primaryScreen()
-        if screen is None:
-            return self._anchor_x, self._anchor_y
-
-        area = screen.availableGeometry()
-        half_w = width // 2
-        half_h = height // 2
-
-        # Gewünschte obere linke Ecke, wenn exakt auf dem Cursor zentriert.
-        desired_left = self._anchor_x - half_w
-        desired_top = self._anchor_y - half_h
-
-        # Auf den sichtbaren Bereich klemmen. Falls das Fenster größer als der
-        # Bildschirm ist, an der oberen/linken Kante ausrichten (Fallback).
-        max_left = area.x() + area.width() - width
-        max_top = area.y() + area.height() - height
-        left = max(area.x(), min(desired_left, max_left))
-        top = max(area.y(), min(desired_top, max_top))
-
-        return left + half_w, top + half_h
+        self.setFixedSize(width, height)
+        if screen is not None:
+            self.winId()
+            handle = self.windowHandle()
+            if handle is not None and handle.screen() is not screen:
+                handle.setScreen(screen)
+        self.move(win_x, win_y)

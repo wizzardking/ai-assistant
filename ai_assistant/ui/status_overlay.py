@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
-from PyQt6.QtGui import QColor, QCursor, QFont, QPainter
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
+from PyQt6.QtGui import QColor, QFont, QGuiApplication, QPainter
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QWidget
+
+from ai_assistant.platform_support import get_cursor_position, is_wayland
 
 
 class StatusOverlay(QWidget):
@@ -43,7 +45,7 @@ class StatusOverlay(QWidget):
 
         self._follow_timer = QTimer(self)
         self._follow_timer.timeout.connect(self._follow_cursor)
-        self._follow_timer.setInterval(16)  # ~60 Hz
+        self._follow_timer.setInterval(32 if is_wayland() else 16)
 
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
@@ -86,11 +88,18 @@ class StatusOverlay(QWidget):
 
     def _move_to(self, x: int, y: int) -> None:
         # Place to the right of (and slightly above) the given cursor position.
-        self.move(x + 16, y - 16)
+        tx = x + 16
+        ty = y - 16
+        screen = QGuiApplication.screenAt(QPoint(x, y)) or QGuiApplication.primaryScreen()
+        if screen is not None:
+            area = screen.availableGeometry()
+            tx = max(area.x(), min(tx, area.x() + area.width() - self._WIDTH))
+            ty = max(area.y(), min(ty, area.y() + area.height() - self._HEIGHT))
+        self.move(tx, ty)
 
     def _follow_cursor(self) -> None:
-        pos = QCursor.pos()
-        self._move_to(pos.x(), pos.y())
+        x, y = get_cursor_position()
+        self._move_to(x, y)
 
     def _rotate_loading(self) -> None:
         if self._current_state != self.LOADING:

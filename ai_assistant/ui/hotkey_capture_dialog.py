@@ -27,7 +27,9 @@ from PyQt6.QtWidgets import (
 )
 from pynput import keyboard, mouse
 
-from ai_assistant.hotkey import format_hotkey
+from ai_assistant.hotkey import format_hotkey, mouse_button_hotkey_for_number
+from ai_assistant.platform_support import is_wayland
+from ai_assistant.platform_support.wayland import CinnamonWaylandMouseListener
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +59,7 @@ class HotkeyCaptureDialog(QDialog):
 
         self._kb_listener: keyboard.Listener | None = None
         self._mouse_listener: mouse.Listener | None = None
+        self._wayland_mouse_listener: CinnamonWaylandMouseListener | None = None
         self._start_listeners()
 
         self.progress_signal.connect(self._on_progress)
@@ -162,14 +165,27 @@ class HotkeyCaptureDialog(QDialog):
             self._kb_listener.start()
         except Exception:
             logger.exception("Failed to start keyboard listener for capture")
-        try:
-            self._mouse_listener = mouse.Listener(on_click=self._on_click)
-            self._mouse_listener.start()
-        except Exception:
-            logger.exception("Failed to start mouse listener for capture")
+
+        if is_wayland():
+            try:
+                wl_listener = CinnamonWaylandMouseListener(
+                    None,
+                    self._on_wayland_click,
+                )
+                if wl_listener.start():
+                    self._wayland_mouse_listener = wl_listener
+            except Exception:
+                logger.exception("Failed to start Wayland mouse listener for capture")
+
+        if self._wayland_mouse_listener is None:
+            try:
+                self._mouse_listener = mouse.Listener(on_click=self._on_click)
+                self._mouse_listener.start()
+            except Exception:
+                logger.exception("Failed to start mouse listener for capture")
 
     def _stop_listeners(self) -> None:
-        for attr in ("_kb_listener", "_mouse_listener"):
+        for attr in ("_kb_listener", "_mouse_listener", "_wayland_mouse_listener"):
             listener = getattr(self, attr, None)
             if listener is not None:
                 try:
@@ -255,12 +271,28 @@ class HotkeyCaptureDialog(QDialog):
         except Exception:
             logger.exception("on_release failed")
 
+    def _on_wayland_click(self, button_num: int, _sample) -> None:
+        try:
+            hotkey = mouse_button_hotkey_for_number(button_num)
+            if hotkey:
+                self.capture_signal.emit(hotkey)
+        except Exception:
+            logger.exception("on_wayland_click failed")
+
     def _on_click(self, x, y, button, pressed) -> None:
         try:
             if not pressed:
                 return
             name = button.name if hasattr(button, "name") else str(button)
-            if name in ("left", "right"):
+            if name in (
+                "left",
+                "right",
+                "unknown",
+                "scroll_up",
+                "scroll_down",
+                "scroll_left",
+                "scroll_right",
+            ):
                 # Silently ignore so the user can still click the OK/Cancel buttons.
                 return
             self.capture_signal.emit(f"mouse:{name}")
