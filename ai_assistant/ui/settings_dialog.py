@@ -340,9 +340,8 @@ class SettingsDialog(QDialog):
         outer.addLayout(form)
 
         self._image_model = QComboBox()
-        self._image_model.addItems(AVAILABLE_IMAGE_MODELS)
         self._image_model.setEditable(True)
-        self._image_model.setCurrentText(module_settings.model)
+        self._fill_model_combo(self._image_model, module_settings.model, AVAILABLE_IMAGE_MODELS)
         form.addRow("Modell:", self._image_model)
 
         self._image_size = QComboBox()
@@ -410,19 +409,28 @@ class SettingsDialog(QDialog):
         return widget
 
     @staticmethod
-    def _fill_model_combo(combo: QComboBox, selected: str) -> None:
-        for model_id in AVAILABLE_MODELS:
+    def _fill_model_combo(
+        combo: QComboBox,
+        selected: str,
+        models: list[str] = AVAILABLE_MODELS,
+    ) -> None:
+        for model_id in models:
             combo.addItem(model_label(model_id), model_id)
         index = combo.findData(selected)
         if index >= 0:
             combo.setCurrentIndex(index)
+        elif combo.isEditable() and selected:
+            combo.setCurrentText(selected)
 
     @staticmethod
     def _combo_model(combo: QComboBox) -> str:
-        data = combo.currentData()
-        if isinstance(data, str) and data:
-            return data
-        return combo.currentText()
+        index = combo.currentIndex()
+        text = combo.currentText().strip()
+        if index >= 0 and text == combo.itemText(index):
+            data = combo.itemData(index)
+            if isinstance(data, str) and data:
+                return data
+        return text
 
     def _clear_api_key(self) -> None:
         delete_openai_api_key()
@@ -470,7 +478,7 @@ class SettingsDialog(QDialog):
         explain.prompt = self._explain_prompt.toPlainText().strip() or DEFAULT_EXPLAIN_PROMPT
 
         image = self._config.get_module_settings("image_generate", DEFAULT_IMAGE_PROMPT)
-        image.model = self._image_model.currentText().strip() or DEFAULT_IMAGE_MODEL
+        image.model = self._combo_model(self._image_model) or DEFAULT_IMAGE_MODEL
         image.image_size = self._image_size.currentText().strip() or DEFAULT_IMAGE_SIZE
         image.image_quality = self._image_quality.currentText().strip() or DEFAULT_IMAGE_QUALITY
         image.prompt = self._image_prompt.toPlainText().strip() or DEFAULT_IMAGE_PROMPT
